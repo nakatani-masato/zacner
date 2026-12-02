@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>ザックナー | ベーマガ再現</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { background:#101018; color:#e8e8f0; font-family:"Hiragino Kaku Gothic ProN","Hiragino Sans",sans-serif;
+         display:flex; flex-direction:column; align-items:center; min-height:100vh; padding:10px 6px 18px; }
+  h1 { font-size:19px; letter-spacing:.14em; margin:4px 0 2px; }
+  .sub { font-size:11px; color:#9a9ab0; margin-bottom:8px; text-align:center; line-height:1.5; }
+  #wrap { width:min(96vw,512px); }
+  canvas { width:100%; height:auto; display:block; background:#000; border:2px solid #3a3a55; border-radius:6px;
+           image-rendering:pixelated; image-rendering:crisp-edges; touch-action:none; }
+  #panel { display:flex; justify-content:space-between; align-items:flex-start; margin-top:12px; gap:8px; }
+  #dpad { display:grid; grid-template-columns:repeat(3,52px); grid-template-rows:repeat(3,52px); gap:3px; }
+  #dpad .sp { visibility:hidden; }
+  .btn { background:#26263c; border:2px solid #4a4a6e; border-radius:10px; color:#e8e8f0;
+         font-size:17px; font-weight:700; display:flex; align-items:center; justify-content:center;
+         user-select:none; -webkit-user-select:none; touch-action:none; cursor:pointer; }
+  .btn.on { background:#4a6aff; border-color:#8aa2ff; }
+  #ab { display:flex; flex-direction:column; gap:10px; align-items:flex-end; }
+  #ab .row { display:flex; gap:10px; align-items:center; }
+  .abtn { width:60px; height:60px; border-radius:50%; font-size:18px; }
+  .sbtn { padding:9px 14px; font-size:13px; border-radius:20px; }
+  #opts { display:flex; gap:10px; margin-top:12px; justify-content:center; }
+  .chk { font-size:13px; background:#26263c; border:2px solid #4a4a6e; border-radius:20px; padding:8px 14px;
+         cursor:pointer; user-select:none; -webkit-user-select:none; }
+  .chk.off { opacity:.45; }
+  .note { font-size:11px; color:#8a8aa0; margin-top:12px; max-width:512px; line-height:1.6; }
+</style>
+</head>
+<body>
+<h1>ザックナー</h1>
+<div class="sub">マイコンBASICマガジン 1989年7月号 P.102-103 / よっしん<br>ファミリーベーシック作品のWeb再現</div>
+<div id="wrap">
+  <canvas id="cv" width="512" height="480"></canvas>
+  <div id="panel">
+    <div id="dpad">
+      <div class="sp"></div><div class="btn" id="bU">▲</div><div class="sp"></div>
+      <div class="btn" id="bL">◀</div><div class="sp"></div><div class="btn" id="bR">▶</div>
+      <div class="sp"></div><div class="btn" id="bD">▼</div><div class="sp"></div>
+    </div>
+    <div id="ab">
+      <div class="row"><div class="btn sbtn" id="bStart">START</div></div>
+      <div class="row"><div class="btn abtn" id="bB">B</div><div class="btn abtn" id="bA">A</div></div>
+    </div>
+  </div>
+  <div id="opts">
+    <div class="chk" id="seTgl">効果音 ON</div>
+  </div>
+  <div class="note">遊び方：タイトルで START（Enterキー）を押すと出撃。十字キー（矢印キー）で自機を動かし、A／Bボタン（X／Zキー）でミサイル発射。ザコ編隊を抜けるとボス出現。ボスを倒せば次のラウンドへ（エンディングなし）。敵や弾に当たるとゲームオーバー。スコアはタイトル画面に表示される（末尾の0は原作どおりの見かけ表示）。ハイスコアは自動保存される。</div>
+</div>
+<script>
+"use strict";
+/* ============================================================
+   ザックナー (ベーマガ 1989年7月号, よっしん, ファミリーベーシック)
+   リスト1/リスト2 の転記・解読に基づく再現。
+   数値・式は DECODE_game.md / DECODE_machine.md の確定仕様に従う。
+   ============================================================ */
+
+// ---------- CG パターン (CG_patterns.md: pareido.jp ファミリーベーシック辞典の掲載画像から実測) ----------
+const T8 = {
+  65:["........","...#####","#######.","######..","######..","#####...","#####...","#####..."],
+  120:["........","........","..###...","..###...","..###...","...#..##","..######",".#######"],
+  152:["......##",".....###",".....###","....####","...#####","..######",".#######",".#######"],
+  164:["......##",".....###",".......#",".......#","......##","....####","..######",".#######"],
+  165:["###.....","####....","##......","###.....","####....","#######.","#######.","#######."],
+  166:[".#######","..######","....####","......##",".......#",".......#",".....###","......##"],
+  167:["#######.","#######.","#######.","####....","###.....","##......","####....","###....."],
+  180:["...##...","#.##..#.","..#...##","...#.###",".#..####","..######",".#.#####","#.######"],
+  181:[".##.....","####.#..","...##...","#.###...","#####.#.","####..##","#####..#","#####.#."],
+  182:["#.######","########",".#######",".#######","..######",".###.###","#...#..#","..#..##."],
+  183:["#####..#","#####.#.","######..","#######.","####....","#.#..#..","#..#.##.","#...##.."],
+  209:["........","........","..####..",".######.","########",".######.","..####..","........"],
+  233:["...##...","...##...","..####..","########","########","........","........","........"],
+  234:["........","........","........","########","########","..####..","...##...","...##..."],
+  235:["...##...","...##...","..###...","#####...","#####...","..###...","...##...","...##..."],
+  236:["...##...","...##...","...###..","...#####","...#####","...###..","...##...","...##..."],
+  237:["........","........","........","########","########","........","........","........"],
+  238:["...##...","...##...","...##...","...##...","...##...","...##...","...##...","...##..."],
+  239:["........","........","........",".....###","....####","...###..","...##...","...##..."],
+  240:["........","........","........","###.....","####....","..###...","...##...","...##..."],
+  241:["...##...","...##...","...###..","....####",".....###","........","........","........"],
+  242:["...##...","...##...","..###...","####....","###.....","........","........","........"]
+};
+// 16x16 ポーズ (左上,右上,左下,右下 のコード並び)
+const POSE = {
+  shipLeft:  [164,165,166,167],           // スターシップ左ポーズ (自機の素材)
+  bossTop:   [120,65,152,167],            // スプライト2 (ボス上)
+  missile:   [239,209,239,209],           // スプライト1
+  boomBig:   [180,181,182,183],           // スプライト4 / 爆発(大)
+  spinPlus:  [144,145,146,147], spinCross:[148,149,150,151],
+  killLeft:  [152,153,154,155], killUL:[156,157,158,159], killUp:[160,161,162,163],
+  boomSmall: [176,177,178,179]
+};
+// スピナー/スターキラー/爆発(小) のタイルは T8 に無いので 16x16 直書きを併用
+const P16 = {
+  spinPlus:[".....######.....",".....######.....","......####......",".......##.......",".......##.......","##...######...##","###..######..###","################","################","###..######..###","##...######...##",".......##.......",".......##.......","......####......",".....######.....",".....######....."],
+  spinCross:["................","...#.......#....","..###.....###...",".####.....####..","#####..#..#####.",".#############..","....#######.....","....#######.....","...#########....","....#######.....","....#######.....",".#############..","#####..#..#####.",".####.....####..","..###.....###...","...#.......#...."],
+  killLeft:["......#####.....",".....########...",".....#########..","....##########..","...############.","..#############.",".##############.",".##############.",".##############.",".##############.","..#############.","...############.","....##########..",".....#########..",".....########...","......#####....."],
+  killUL:["........####....","....#########...","...###########..","..############..","..#############.","..#############.","..#############.","..#############.",".##############.",".##############.",".##############.",".##############.","..############..","...##########...","....########....","......####......"],
+  killUp:["......####......",".....######.....",".....######.....","....########....","..############..",".##############.",".##############.",".##############.",".##############.",".##############.",".##############.",".##############.","..############..","..############..","...##########...",".....######....."],
+  boomSmall:["................","................","................","....#.....#.....","...#...#...#....",".....#####......","....#######.....","..###########...","....#######.....",".....#####......","...#...#...#....","....#.....#.....","................","................","................","................"],
+  boomBig:["...##....##.....","#.##..#.####.#..","..#...##...##...","...#.####.###...",".#..#########.#.","..##########..##",".#.##########..#","#.###########.#.","#.###########..#","#############.#.",".#############..",".##############.","..##########....",".###.####.#..#..","#...#..##..#.##.","..#..##.#...##.."]
+};
+function compose16(codes){ // 4タイル(8x8) -> 16x16 文字列
+  const out=[];
+  for(let y=0;y<8;y++) out.push(T8[codes[0]][y]+T8[codes[1]][y]);
+  for(let y=0;y<8;y++) out.push(T8[codes[2]][y]+T8[codes[3]][y]);
+  return out;
+}
+function flipH(p){ return p.map(r=>r.split("").reverse().join("")); }
+function flipV(p){ return p.slice().reverse(); }
+const CGC = {"player": ["......WWSWW.....", ".....WWWSWWW....", ".......BBB......", ".......WWWW.....", "......BBBBBB....", "....SWWWWWWBBSB.", "..WWWBBWWWWWBSB.", ".WWBBBWWWSSSSSB.", ".WWBBBWWWSSSSSB.", "..WWWBBWWWWWBSB.", "....SWWWWWWBBSB.", "......BBBBBB....", ".......WWWW.....", ".......BBB......", ".....WWWSWWW....", "......WWSWW....."], "bossTop": ["................", "...........WWWWW", "..WBB...BBWWBBB.", "..WBB...BBWWWW..", "..WBB...BWWBBB..", "...W..SSBWWWW...", "..SSSSWWWWWBB...", ".SBSSWWBWWBBB...", "......WBWSSSSSB.", ".....WWBWWWWBSB.", ".....WWBWWWBBSB.", "....BBBBBBBB....", "...WWWWWWWW.....", "..WWBBBWBB......", ".WWBWBWWSWWW....", ".WWBBBWWSWW....."], "missile": ["................", "................", "..........BBBB..", ".....BBB.BSSSSB.", "....BBBBBSWWWWSB", "...BBB...BSSSSB.", "...BB.....BBBB..", "...BB...........", "................", "................", "..........BBBB..", ".....BBB.BSSSSB.", "....BBBBBSWWWWSB", "...BBB...BSSSSB.", "...BB.....BBBB..", "...BB..........."], "boomBig": ["...BB....BB.....", "B.BB..W.BBBB.W..", "..B...WS...BW...", "...S.SWSS.SWW...", ".W..SSWWSSWWS.B.", "..WWSSWWSWWS..BB", ".B.WWWWWWWWSS..B", "B.SSWWWWWWWWS.B.", "B.SWWWWWWSWWW..B", "BSSWWWWWWWWSS.B.", ".BSWWSWWWWWWSS..", ".BWWWWWWWWSWWSW.", "..WWSWSWWSWS....", ".WWS.SSWW.S..B..", "W...B..BW..B.BB.", "..B..BB.W...BB.."], "boomSmall": ["................", "................", "................", "....S.....S.....", "...S...W...S....", ".....SSWSS......", "....SSWWWSS.....", "..WWWWWWWWWWW...", "....SSWWWSS.....", ".....SSWSS......", "...S...W...S....", "....S.....S.....", "................", "................", "................", "................"], "spin": [[".....SSSSSS.....", ".....SSSSSS.....", "......SSSS......", ".......BB.......", ".......BB.......", "BW...SSSSSS...WW", "BWW..SSWWSS..WWW", "BWWBBSWBBWSBBWWW", "BWSBBSWBBWSBBSWW", "BSS..SSWWSS..SSS", "BS...SSSSSS...SS", ".......BB.......", ".......BB.......", "......WWWW......", ".....WWWWWW.....", ".....BBBBBB....."], ["................", "...B.......B....", "..BWW.....WWB...", ".BWWW.....WWWB..", "BSWWB..S..BWWSB.", ".SSBBBSSSBBBSS..", "....BSSWSSB.....", "....SSWBWSS.....", "...SSWBBBWSS....", "....SSWBWSS.....", "....BSSWSSB.....", ".WWBBBSSSBBBWW..", "BWWWB..S..BWWWB.", ".BWSS.....SSWB..", "..BSS.....SSB...", "...B.......B...."]], "killLeft": ["......WBWWW.....", ".....WWBWWWWW...", ".....WWBWWWWWW..", "....BBBBBBBBBB..", "...WWWWWWWWWWWW.", "..WWBBBWWSSSSSS.", ".WWBWBWWWBBBBBB.", ".WWBBBWWWBSBSBS.", ".WWBBBWWWBSBSBS.", ".SWBBBSWWBBBBBB.", "..SWBBBSSWWWWWW.", "...SSSSSSSSSSSS.", "....BBBBBBBBBB..", ".....WWBWWWWWW..", ".....SSBSSSSS...", "......SBSSS....."], "killUL": ["........WWWW....", "....WWWBBWWWB...", "...WWWWWWBWBWW..", "..WWWWBBWWBWWW..", "..SWWBWBBWWBWWW.", "..SWBBBWWWWWBWW.", "..SSBBWWWWSWWBW.", "..BSSBWWWSBSWWB.", ".SWBSSSWSBBBSWW.", ".SWBSSSSBBBSBSW.", ".SSWBSSWBBSBSBS.", ".SSBWBSSWBBSBBS.", "..BSSWBSSWBBBS..", "...SSSWBSSWBS...", "....SSSWBSSW....", "......SSWB......"], "killUp": ["......SWWW......", ".....SWWWWW.....", ".....SWWWWW.....", "....SWBBBBWW....", "..WBSBBBBWBWBW..", ".SWBSBBBBBBWBWW.", ".SWBSBSWWWBWBWW.", ".BBBSSWWWWWWBBB.", ".SWBSSWWWWWWBWW.", ".SWBSWBBBBSWBWW.", ".SWBSWBBBBSWBWW.", ".SWBSWBSSBSWBWW.", "..WBSWBBBBSWBW..", "..WBSWBSSBSWBW..", "...BSWBBBBSWB...", ".....WBSSBS....."], "pal0": {"W": "#FDFDFD", "B": "#121786", "S": "#B72C00"}, "pal3": {"W": "#FDFDFD", "B": "#5A1100", "S": "#B72C00"}};
+// 色付きスプライト (文字クラス W/B/S + パレット)。パレットは実機CGSET1の配色を辞典画像から実測復元
+const IMG = {};
+IMG.player  = flipH(CGC.player);                     // 原作: 文字列で列入替+反転フラグ = 16x16全体の左右反転と等価 (右向き)
+IMG.bossTop = CGC.bossTop;
+IMG.bossBot = flipV(CGC.bossTop);                    // 行入替+Y反転フラグ = 上下反転
+IMG.missile = CGC.missile;
+IMG.boomSpr = CGC.boomBig;
+IMG.spin    = CGC.spin;
+IMG.boomChr = [CGC.boomSmall, CGC.boomBig];
+IMG.kill    = { 7:CGC.killLeft, 8:CGC.killUL, 1:CGC.killUp,
+                6:flipV(CGC.killUL), 3:flipH(CGC.killLeft), 2:flipH(CGC.killUL),
+                4:flipH(flipV(CGC.killUL)), 5:flipV(CGC.killUp), 0:CGC.killLeft };
+function drawSpr(p,x,y,pal){
+  for(let j=0;j<16;j++){ const row=p[j];
+    for(let i=0;i<16;i++){ const c=row[i];
+      if(c!=='.'){ octx.fillStyle=pal[c]; octx.fillRect(x+i,y+j,1,1); } } }
+}
+// MOVEキャラの当たり判定用タイルコード (ポーズの4分割)
+const KILLCODE = { 7:POSE.killLeft, 8:POSE.killUL, 1:POSE.killUp, 6:POSE.killUL, 3:POSE.killLeft,
+                   2:POSE.killUL, 4:POSE.killUL, 5:POSE.killUp, 0:POSE.killLeft };
+
+// ---------- 画面 ----------
+const cv = document.getElementById("cv"), ctx = cv.getContext("2d");
+const off = document.createElement("canvas"); off.width=256; off.height=240;
+const octx = off.getContext("2d");
+const COL = { black:"#000000", white:"#fcfcfc", blue:"#0058f8", lblue:"#3cbcfc" };
+const BGPAL = [COL.black, COL.white, COL.blue, COL.lblue]; // PALETB 0,13,48,2,33
+
+// 星空 (リスト1 行80: 90% 空白32 / 10% 星205・206) 32x24セル
+const stars = [];
+for(let i=0;i<32*24;i++){
+  const r = Math.random()*10|0;
+  stars.push(r===0 ? (205 + (Math.random()*2|0)) : 32);
+}
+function drawStars(scrollX){
+  octx.fillStyle = COL.black; octx.fillRect(16,24,224,192);
+  octx.save(); octx.beginPath(); octx.rect(16,24,224,192); octx.clip();
+  for(let rep=0;rep<2;rep++){
+    const baseX = 16 - (scrollX & 255) + rep*256;
+    for(let cy=0;cy<24;cy++) for(let cx=0;cx<32;cx++){
+      const c = stars[cy*32+cx]; if(c===32) continue;
+      const x = baseX + cx*8, y = 24 + cy*8;
+      if(x<-8||x>240) continue;
+      if(c===205){ // (行3,列2)=青, (行4,列6)=水色
+        octx.fillStyle = BGPAL[2]; octx.fillRect(x+2,y+3,1,1);
+        octx.fillStyle = BGPAL[3]; octx.fillRect(x+6,y+4,1,1);
+      } else {     // 206: (行7,列0)=白
+        octx.fillStyle = BGPAL[1]; octx.fillRect(x,y+7,1,1);
+      }
+    }
+  }
+  octx.restore();
+}
+function drawTile(code,x,y,color){
+  const p = T8[code]; if(!p) return;
+  octx.fillStyle = color;
+  for(let r=0;r<8;r++) for(let c=0;c<8;c++) if(p[r][c]==="#") octx.fillRect(x+c,y+r,1,1);
+}
+function drawPat(p,x,y,color){
+  octx.fillStyle = color;
+  for(let r=0;r<p.length;r++) for(let c=0;c<p[r].length;c++) if(p[r][c]==="#") octx.fillRect(x+c,y+r,1,1);
+}
+// タイトルロゴ (行40-70 のタイル配置, BG行6-9)
+const LOGO = [
+  [237,237,240,239,237,240,239,237,240,234,240,234,239,237,240,234,237,240],
+  [239,237,237,242,236,237,235,238,  0,238,238,238,236,237, -1,236,234,242],
+  [238,  0, -1,233, -1,233,241,237,242,233,241,233,241,237,242,233,241,237],
+  [233,237,237,237,237,237,237,237,237,237,237,237,237,237,237,237,237,237,237,237,237]
+];
+function drawLogo(){
+  for(let r=0;r<4;r++){
+    const row = LOGO[r], y = 24 + (6+r)*8;
+    for(let i=0;i<row.length;i++){
+      const c = row[i]; if(c<=0) continue;
+      drawTile(c, 16 + (1+i)*8, y, BGPAL[1]);
+    }
+  }
+}
+function drawText(str, cx, cy, color){ // BGセル座標 (LOCATE互換), 2倍表示側に描く
+  ctx.fillStyle = color || COL.white;
+  ctx.font = "700 15px 'Courier New',monospace";
+  ctx.textBaseline = "top";
+  ctx.fillText(str, (16 + cx*8)*2 + 1, (24 + cy*8)*2 + 2);
+}
+</script>
+<script>
+"use strict";
+// ---------- 音 (APUレジスタ値からの近似再現, DECODE_game.md §7) ----------
+let AC=null, seOn = (localStorage.getItem("zacner_se")!=="0");
+const NOISE_PER = [4,8,16,32,64,96,128,160,202,254,380,508,762,1016,2034,4068];
+function audio(){ if(!AC){ try{ AC = new (window.AudioContext||window.webkitAudioContext)(); }catch(e){} }
+  if(AC && AC.state==="suspended") AC.resume(); return AC; }
+function sq(freq, dur, type, vol){
+  if(!seOn || !audio()) return;
+  const t = AC.currentTime, o = AC.createOscillator(), g = AC.createGain();
+  o.type = type || "square"; o.frequency.value = freq;
+  g.gain.setValueAtTime(vol||0.12, t); g.gain.exponentialRampToValueAtTime(0.001, t+dur);
+  o.connect(g); g.connect(AC.destination); o.start(t); o.stop(t+dur+0.02);
+}
+let noiseNode=null, noiseGain=null, noiseFilter=null;
+function noiseLoopStart(){
+  if(!seOn || !audio() || noiseNode) return;
+  const len = AC.sampleRate * 1, buf = AC.createBuffer(1, len, AC.sampleRate), d = buf.getChannelData(0);
+  for(let i=0;i<len;i++) d[i] = Math.random()*2-1;
+  noiseNode = AC.createBufferSource(); noiseNode.buffer = buf; noiseNode.loop = true;
+  noiseFilter = AC.createBiquadFilter(); noiseFilter.type="bandpass"; noiseFilter.frequency.value=800; noiseFilter.Q.value=0.8;
+  noiseGain = AC.createGain(); noiseGain.gain.value = 0.0;
+  noiseNode.connect(noiseFilter); noiseFilter.connect(noiseGain); noiseGain.connect(AC.destination);
+  noiseNode.start();
+}
+function noiseLoopSet(perIdx, vol){
+  if(!noiseNode) return;
+  const p = NOISE_PER[Math.max(0,Math.min(15,perIdx|0))];
+  noiseFilter.frequency.value = 1789773 / p;
+  noiseGain.gain.setTargetAtTime(vol, AC.currentTime, 0.03);
+}
+function noiseLoopStop(){ if(noiseNode){ try{noiseNode.stop();}catch(e){} noiseNode=null; noiseGain=null; noiseFilter=null; } }
+function noiseBurst(perIdx, dur, vol){
+  if(!seOn || !audio()) return;
+  const t = AC.currentTime, len = Math.ceil(AC.sampleRate*dur), buf = AC.createBuffer(1,len,AC.sampleRate), d = buf.getChannelData(0);
+  for(let i=0;i<len;i++) d[i] = (Math.random()*2-1) * (1 - i/len);
+  const src = AC.createBufferSource(); src.buffer = buf;
+  const f = AC.createBiquadFilter(); f.type="bandpass";
+  f.frequency.value = 1789773 / NOISE_PER[Math.max(0,Math.min(15,perIdx|0))]; f.Q.value=0.7;
+  const g = AC.createGain(); g.gain.value = vol||0.25;
+  src.connect(f); f.connect(g); g.connect(AC.destination); src.start(t);
+}
+const SND = {
+  shot(){ sq(1789773/(16*21), 0.09, "square", 0.10); },          // 行580 矩形波1 周期20
+  bossShot(){ sq(1789773/(16*257), 0.12, "square", 0.10); },     // 行230 矩形波2 周期256
+  bossHit(){ sq(1789773/(16*15), 0.07, "triangle", 0.22); },      // 行240 三角波 周期14
+  zakoBoom(){ noiseBurst(9 + (Math.random()*5|0), 0.22, 0.22); },// 行140 ノイズ周期9-13
+  bossBoom(){ noiseBurst(14, 0.5, 0.3); },                        // 行270
+  playerBoom(){ noiseBurst(13, 0.5, 0.3); }                       // 行640
+};
+
+// ---------- 入力 ----------
+const key = { up:0, down:0, left:0, right:0, A:0, B:0, start:0 };
+const KEYMAP = { ArrowUp:"up", ArrowDown:"down", ArrowLeft:"left", ArrowRight:"right",
+                 KeyX:"A", KeyZ:"B", Enter:"start", Space:"A" };
+addEventListener("keydown", e=>{ const k = KEYMAP[e.code]; if(k){ key[k]=1; audio(); e.preventDefault(); } });
+addEventListener("keyup",   e=>{ const k = KEYMAP[e.code]; if(k){ key[k]=0; e.preventDefault(); } });
+function bindBtn(id, name){
+  const el = document.getElementById(id);
+  const on = e=>{ e.preventDefault(); key[name]=1; el.classList.add("on"); audio(); };
+  const off = e=>{ e.preventDefault(); key[name]=0; el.classList.remove("on"); };
+  el.addEventListener("pointerdown", on);
+  el.addEventListener("pointerup", off); el.addEventListener("pointerleave", off); el.addEventListener("pointercancel", off);
+  el.addEventListener("contextmenu", e=>e.preventDefault());
+}
+bindBtn("bU","up"); bindBtn("bD","down"); bindBtn("bL","left"); bindBtn("bR","right");
+bindBtn("bA","A"); bindBtn("bB","B"); bindBtn("bStart","start");
+const seEl = document.getElementById("seTgl");
+function seDraw(){ seEl.textContent = "効果音 " + (seOn?"ON":"OFF"); seEl.classList.toggle("off", !seOn); }
+seEl.addEventListener("click", ()=>{ seOn=!seOn; localStorage.setItem("zacner_se", seOn?"1":"0"); if(!seOn) noiseLoopStop(); seDraw(); });
+seDraw();
+
+// ---------- ゲーム状態 (リスト2の変数に対応) ----------
+let X=8, Y=110, MX=0, MY=0, TX=246, TY=110, SC=0, R=0, C=0, S=0;
+let HI = parseInt(localStorage.getItem("zacner_hi")||"0",10) || 0;
+let scrollX = 0;                       // $0479 スクロール累算値
+let state = "title";                   // title | speedup | zako | escape | boss | boom | over
+let phaseT = 0, counterA = 0, targetS = 0, bossA = 0, bossJ = 0, escJ = 0, tick = 0;
+let boomSpr = null;                    // スプライト4 (爆発・静止表示) {x,y}
+let bossOn = false, playerOn = true, dead = false;
+const irnd = n => n<=0 ? 0 : (Math.random()*n|0);
+const sgn = v => v>0?1:(v<0?-1:0);
+
+// MOVEスロット (DEFMOVE/MOVE, アニメキャラ)
+const DIRV = {0:[0,0],1:[0,-1],2:[1,-1],3:[1,0],4:[1,1],5:[0,1],6:[-1,1],7:[-1,0],8:[-1,-1]};
+const slots = [];
+for(let i=0;i<8;i++) slots.push({ on:false, moving:false, chr:8, dir:7, spd:1, dist:0, x:240, y:0, timer:0 });
+function defMove(i, chr, dir, spd, dist){ const s=slots[i]; s.chr=chr; s.dir=dir; s.spd=Math.max(1,spd); s.dist=dist; }
+function moveStart(i){ const s=slots[i]; s.moving = s.dist>0; s.timer=0; }
+function era(i){ slots[i].on=false; slots[i].moving=false; }
+function moveTick(){
+  for(const s of slots){
+    if(!s.on || !s.moving) continue;
+    if(++s.timer >= s.spd){
+      s.timer = 0;
+      const v = DIRV[s.dir]; s.x += v[0]; s.y += v[1];
+      if(--s.dist <= 0) s.moving = false;
+    }
+  }
+}
+function slotImg(s){
+  if(s.chr===7) return IMG.spin[(tick>>4)&1];
+  if(s.chr===10) return IMG.boomChr[(tick>>4)&1];
+  return IMG.kill[s.dir] || IMG.kill[7];
+}
+function slotCodes(s){
+  if(s.chr===7) return ((tick>>4)&1) ? POSE.spinCross : POSE.spinPlus;
+  if(s.chr===10) return ((tick>>4)&1) ? POSE.boomBig : POSE.boomSmall;
+  return KILLCODE[s.dir] || POSE.killLeft;
+}
+
+// ---------- 当たり判定 (リスト1 マシン語の等価実装, DECODE_machine.md §4) ----------
+const TSZ = [4,6,8,10,15,19,23,27];
+function buildEntries(){
+  const e = new Array(64).fill(null);
+  const put = (g, x, y, codes)=>{ for(let k=0;k<4;k++)
+    e[g*4+k] = { x: x + (k&1)*8, y: y + (k>>1)*8, code: codes[k] }; };
+  if(bossOn){ put(2, TX, TY-8, POSE.bossTop); put(3, TX, TY+8, [152,167,120,65]); }
+  if(boomSpr) put(4, boomSpr.x, boomSpr.y, POSE.boomBig);
+  for(let i=0;i<8;i++){ const s=slots[i]; if(s.on) put(8+i, s.x, s.y, slotCodes(s)); }
+  return e;
+}
+function axisHit(p, s, q){
+  const lo = (p - TSZ[s]) & 255;
+  if(lo >= q) return false;
+  const hi = (lo + TSZ[s+4]) & 255;
+  if(hi < q) return false;
+  return true;
+}
+function collide(px, py, sx, sy){ // 戻り値: ヒットした候補のオフセット (0=なし)
+  const e = buildEntries(); let result = 0;
+  for(let k=8;k<64;k++){
+    const c = e[k]; if(!c) continue;
+    if(c.code===239 || (c.code>=176 && c.code<=183)) continue;
+    if(!axisHit(px, sx, c.x)) continue;
+    if(!axisHit(py, sy, c.y)) continue;
+    result = k*4;
+  }
+  return result;
+}
+
+// ---------- 自機処理 (GOSUB 510, 行500-620) ----------
+function playerStep(){
+  const st = (key.right?1:0)|(key.left?2:0)|(key.down?4:0)|(key.up?8:0);
+  if(st&1 && X<232) X+=4;
+  if(st&2 && X>8)   X-=4;
+  if(st&4 && Y<210) Y+=4;
+  if(st&8 && Y>20)  Y-=4;
+  const trig = (key.start?1:0)|(key.B?4:0)|(key.A?8:0);
+  if(trig>3 && MX===0){ MX = X-6; MY = Y; SND.shot(); }
+  if(MX>0){ MX+=12; if(MX>236){ MX=0; } }
+  scrollX = (scrollX + S) & 255;                       // CALL &H40B (スクロール+判定)
+  if(collide(X, Y, 0, 0) > 1){ dead = true; return; }  // RETURN 640
+  const hit = collide(MX, MY, 3, 1);                   // CALL &H41D
+  C = hit>0 ? Math.floor(hit/16) : 0;
+  if(hit>0) MX = 0;
+  boomSpr = null;                                      // 行620 SPRITE4 (消去)
+}
+
+// ---------- フェーズ ----------
+function startSpeedup(target){ targetS = target; phaseT = 0; state = "speedup"; noiseLoopStart(); }
+function zakoSetup(){
+  for(let i=0;i<8;i++){ const s=slots[i]; s.on=true; s.moving=false; s.chr=8; s.x=240; s.y=irnd(230); }
+  S = 0; startSpeedup(15);
+}
+function enterZako(){ counterA = 600; state = "zako"; }
+function enterEscape(){
+  for(let i=0;i<8;i++){ const s=slots[i]; if(!s.on) continue;
+    defMove(i, 8, 3, 1, Math.abs(Math.floor(s.x/2)-123)); moveStart(i); }
+  escJ = 0; state = "escape";
+}
+function enterBossSpeedup(){ startSpeedup(-5); }
+function enterBoss(){
+  TX = 246; TY = 110; bossA = 0; bossJ = 10 + R*5; bossOn = true; state = "boss"; noiseLoopStart();
+}
+function enterBoom(){
+  SND.bossBoom(); SC += 100 + R*50; R += 1; bossOn = false;
+  for(let i=0;i<8;i++){ const s=slots[i]; s.on=true; s.x=TX; s.y=TY;
+    defMove(i, 10, i+1, 3 + (i&1), 40); moveStart(i); }
+  phaseT = 0; state = "boom"; noiseLoopStop();
+}
+function enterGameOver(){
+  SND.playerBoom();
+  boomSpr = { x:X, y:Y }; playerOn = false;
+  for(const s of slots) s.moving = false;              // CUT
+  phaseT = 0; state = "over"; noiseLoopStop();
+}
+function enterTitle(){
+  state = "title"; bossOn = false; playerOn = true; boomSpr = null;
+  for(let i=0;i<8;i++) era(i);
+  noiseLoopStop();
+}
+function gameInit(){ // 行90
+  SC = 0; R = 0; X = 8; Y = 110; MX = 0; playerOn = true; dead = false;
+  zakoSetup();
+}
+
+function step(){
+  tick++;
+  if(state==="title"){
+    if(key.start){ audio(); gameInit(); }
+    return;
+  }
+  if(state==="boom"){ // 行270-290: PAUSE中もMOVEは進む
+    moveTick();
+    if(++phaseT===100){ for(let i=0;i<8;i++) era(i); }
+    if(phaseT>=145){ zakoSetup(); }
+    return;
+  }
+  if(state==="over"){ // 行640-660
+    if(++phaseT===100){ for(let i=0;i<8;i++) era(i); boomSpr = null; }
+    if(phaseT>=250){
+      if(HI<SC){ HI=SC; localStorage.setItem("zacner_hi", String(HI)); }
+      enterTitle();
+    }
+    return;
+  }
+  // ゲーム中の共通処理
+  if(state==="speedup"){ // GOSUB 310 (行300-340)
+    if((phaseT & 3)===0) S += sgn(targetS - S);
+    playerStep();
+    if(dead){ enterGameOver(); return; }
+    moveTick();
+    if(phaseT<180) noiseLoopSet(Math.abs(S), 0.10); else noiseLoopSet(0,0);
+    if(++phaseT>250){ noiseLoopStop(); if(targetS<0) enterBoss(); else enterZako(); }
+    return;
+  }
+  if(state==="zako"){ // 行110-150
+    playerStep();
+    if(dead){ enterGameOver(); return; }
+    counterA--; const I = counterA & 7;
+    const s = slots[I];
+    if(s.on){
+      const dir = 6 + irnd(2) + (s.y > Y ? 1 : 0);
+      defMove(I, 8, dir, irnd(Math.floor(I/2))+1, 40); moveStart(I);
+    }
+    moveTick();
+    if(C>7){
+      const k = C-8, t = slots[k];
+      boomSpr = { x:t.x, y:t.y };                 // SPRITE 4 を敵位置に表示
+      SND.zakoBoom(); SC += 3 + R;
+      t.on = true; t.moving = false; t.x = 240; t.y = irnd(230); // ERA + POSITION C,240,RND(230)
+      if(counterA<0){ enterEscape(); return; }
+    }
+    return;
+  }
+  if(state==="escape"){ // 行160-190
+    playerStep();
+    if(dead){ enterGameOver(); return; }
+    moveTick();
+    const I = escJ & 7;
+    if(slots[I].on && !slots[I].moving) era(I);
+    if(++escJ>200){ enterBossSpeedup(); }
+    return;
+  }
+  if(state==="boss"){ // 行200-250
+    bossA += sgn(155 - TX); TX += bossA;
+    TY += Math.trunc((Y - TY)/16);
+    noiseLoopSet(Math.abs(bossA), 0.05);
+    playerStep();
+    if(dead){ enterGameOver(); return; }
+    const I = irnd(8), s = slots[I];
+    if(!s.moving){ // MOVE(I)=0 のスロットにのみ発射 (行230)
+      defMove(I, 7, 6+irnd(3), 1, Math.floor(TX/2));
+      s.on = true; s.x = TX-10; s.y = TY-8+irnd(32);
+      moveStart(I); SND.bossShot();
+    }
+    moveTick();
+    if(C>1 && C<4){
+      SND.bossHit(); bossJ--;
+      if(bossJ<=0){ enterBoom(); return; }
+    }
+    return;
+  }
+}
+
+// ---------- 描画 ----------
+function render(){
+  octx.fillStyle = COL.black; octx.fillRect(0,0,256,240);
+  drawStars(scrollX);
+  if(state==="title"){
+    drawLogo();
+  } else {
+    // スプライト類
+    for(const s of slots) if(s.on) drawSpr(slotImg(s), s.x, s.y, CGC.pal0);
+    if(bossOn){
+      drawSpr(IMG.bossTop, TX, TY-8, CGC.pal3);
+      drawSpr(IMG.bossBot, TX, TY+8, CGC.pal3);
+    }
+    if(boomSpr) drawSpr(IMG.boomSpr, boomSpr.x, boomSpr.y, CGC.pal3);
+    if(MX>0) drawSpr(IMG.missile, MX, MY, CGC.pal3);
+    if(playerOn && state!=="over") drawSpr(IMG.player, X, Y, CGC.pal0);
+  }
+  ctx.imageSmoothingEnabled = false;
+  ctx.clearRect(0,0,512,480);
+  ctx.drawImage(off, 0, 0, 512, 480);
+  if(state==="title"){
+    drawText("PUSH START", 9, 13);
+    drawText("SCORE " + SC + "0", 9, 16);
+    drawText("HIGH  " + HI + "0", 9, 18);
+  }
+  if(state==="over" && phaseT>=100) drawText("GAME OVER!", 9, 12);
+}
+enterTitle();
+setInterval(()=>{ step(); render(); }, 1000/30);
+render();
+</script>
+</body>
+</html>
